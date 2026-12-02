@@ -18,12 +18,10 @@ extern "C" {
 #endif
 
 /// 写入材质；tint 为 nil 时取默认染色。材质没变不重写，明暗切换带过渡。
-API_AVAILABLE(ios(26.0))
 void DKTopBarGlassApplyMaterial(UIVisualEffectView *glass, DKTopBarGlassMaterial material, UIColor *tint,
                                 BOOL interactive);
 
 /// 建立一块胶囊形状的玻璃；touchSource 是驱动它按压形变的业务视图，为 nil 时不响应按压。
-API_AVAILABLE(ios(26.0))
 UIVisualEffectView *DKTopBarGlassMakeView(UIView *touchSource);
 
 /// 「返回推荐」箭头的点击范围：换上玻璃圆钮后按圆钮判定；handled 为 NO 时箭头未接管，按原生判定。
@@ -33,7 +31,6 @@ BOOL DKTopChannelArrowContainsPoint(UIView *arrow, CGPoint point, BOOL *handled)
 }
 #endif
 
-API_AVAILABLE(ios(26.0))
 @interface DKTopChannelCapsule : NSObject
 
 - (instancetype)initWithControl:(AWEFeedMultiTabSegmentedControl *)control;

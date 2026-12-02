@@ -15,6 +15,7 @@
 #import "DouyinHeaders.h"
 #import "DKAdjustRange.h"
 #import "DKGlassGuard.h"
+#import "DKGlassTabBarLegacy.h"
 #import "DKImageOpaque.h"
 #import "DKKeys.h"
 #import "DKSettings.h"
@@ -94,18 +95,25 @@ static UIView *DKGlassHostView(void) {
 }
 
 UIView *DKGlassBarHostCurrent(void) {
-    return DKGlassHostView();
+    UIView *host = DKGlassHostView();
+    if (host) return host;
+    // 低系统走自绘：落位基准交给自绘胶囊，音频可视化据此环绕。
+    return DKGlassTabBarLegacyCapsule();
 }
 
 UIVisualEffectView *DKGlassPlusKeyCurrent(void) {
-    return gPlusKey;
+    if (gPlusKey) return gPlusKey;
+    UIView *legacy = DKGlassTabBarLegacyPlusKey();
+    return [legacy isKindOfClass:UIVisualEffectView.class] ? (UIVisualEffectView *)legacy : nil;
 }
 
 // 弱引用：UIKit 重建 platter 时自动置 nil。
 static __weak UIView *gPlatter = nil;
 
 UIView *DKGlassPlatterCurrent(void) {
-    return gCollapsed ? nil : gPlatter;
+    if (gCollapsed) return nil;
+    if (gPlatter) return gPlatter;
+    return DKGlassTabBarLegacyCapsule();
 }
 
 #pragma mark - 小工具
@@ -141,7 +149,7 @@ static UITabBarController *DKGlassControllerForView(UIView *view) {
 #pragma mark - 开关
 
 static BOOL DKGlassTabBarEnabled(void) {
-    return DKGlassOSAvailable() && DKPrefBool(DKKeyGlassTabBar);
+    return DKGlassEnhancedAvailable() && DKPrefBool(DKKeyGlassTabBar);
 }
 
 BOOL DKGlassTabBarActive(void) {
@@ -149,7 +157,7 @@ BOOL DKGlassTabBarActive(void) {
 }
 
 static BOOL DKGlassTabBarUsesClear(void) {
-    return DKGlassOSAvailable() && DKPrefBool(DKKeyGlassTabBarClear);
+    return DKGlassEnhancedAvailable() && DKPrefBool(DKKeyGlassTabBarClear);
 }
 
 // 缩放下限钳到 1%，避免 0 缩放产生不可逆变换。
@@ -1245,6 +1253,10 @@ static void DKGlassUpdate(AWENormalModeTabBar *douyinBar) API_AVAILABLE(ios(26.0
 }
 
 void DKGlassTabBarRefresh(void) {
+    if (DKGlassLiquidFallback()) {
+        DKGlassTabBarLegacyRefresh();
+        return;
+    }
     AWENormalModeTabBar *bar = gDouyinBar;
     if (!bar) return;
     if (@available(iOS 26.0, *)) DKGlassUpdate(bar);
@@ -1305,6 +1317,11 @@ UIView *DKGlassTabBarCollapsedHitView(void) {
 
 - (void)layoutSubviews {
     %orig;
+    // 低系统没有 platter 架构，走自绘悬浮胶囊；原生可用才走系统胶囊接管。
+    if (DKGlassLiquidFallback()) {
+        DKGlassTabBarLegacyUpdate(self);
+        return;
+    }
     if (@available(iOS 26.0, *)) DKGlassUpdate(self);
 }
 
@@ -1376,6 +1393,11 @@ UIView *DKGlassTabBarCollapsedHitView(void) {
             DKDoubleColumnImmersionSetNeedsUpdate();
             DKPlaybackOverlayRefresh();
             AWENormalModeTabBar *bar = gDouyinBar;
+            if (DKGlassLiquidFallback()) {
+                // 自绘路径：材质变了重建胶囊与圆键，不必等下一次布局。
+                DKGlassTabBarLegacyRefresh();
+                return;
+            }
             if (@available(iOS 26.0, *)) {
                 if (!bar) return;
                 // 材质变了但深浅色没变，DKGlassApplyStyle 会因档位相同而空转；
@@ -1395,7 +1417,7 @@ UIView *DKGlassTabBarCollapsedHitView(void) {
         return DKSettingsOnChange(item, ^{ DKGlassSyncBadges(); });
     });
 
-    if (DKGlassOSAvailable()) {
+    if (DKGlassEnhancedAvailable()) {
         %init(DKGlassTabBarHooks);
     }
 }

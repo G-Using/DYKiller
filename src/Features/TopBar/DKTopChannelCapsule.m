@@ -3,6 +3,7 @@
 #import "DKTopChannelCapsule.h"
 
 #import "DKGlassFlexView.h"
+#import "DKGlassCompat.h"
 #import "DKUtils.h"
 #import "DKViewAdjust.h"
 #import "DouyinHeaders.h"
@@ -37,13 +38,11 @@ BOOL DKTopChannelArrowContainsPoint(UIView *arrow, CGPoint point, BOOL *handled)
     return CGRectContainsPoint(circle.frame, point);
 }
 
-API_AVAILABLE(ios(26.0))
-static UIGlassEffect *DKTopBarGlassMakeEffect(DKTopBarGlassMaterial material, UIColor *tint, BOOL interactive) {
-    UIGlassEffect *effect = [UIGlassEffect effectWithStyle:
-        material.clear ? UIGlassEffectStyleClear : UIGlassEffectStyleRegular];
-    effect.tintColor = tint;
-    effect.interactive = interactive;
-    return effect;
+// 原生 UIGlassEffect，低系统 UIBlurEffect；装饰由 DKGlassDecorAttach 补。
+static id DKTopBarGlassMakeEffect(DKTopBarGlassMaterial material, UIColor *tint, BOOL interactive) {
+    return DKGlassMakeMaterial(material.clear,
+                               material.lightContent ? UIUserInterfaceStyleLight : UIUserInterfaceStyleDark,
+                               interactive, tint);
 }
 
 void DKTopBarGlassApplyMaterial(UIVisualEffectView *glass, DKTopBarGlassMaterial material, UIColor *tint,
@@ -56,9 +55,15 @@ void DKTopBarGlassApplyMaterial(UIVisualEffectView *glass, DKTopBarGlassMaterial
     // Clear 对 overrideUserInterfaceStyle 不敏感，深色靠染色；Regular 靠外观。
     UIColor *resolved = tint ?: (material.clear && !material.lightContent
         ? DKGlassTintForStyle(UIUserInterfaceStyleDark) : nil);
+    UIUserInterfaceStyle style = material.lightContent ? UIUserInterfaceStyleLight : UIUserInterfaceStyleDark;
+    id effect = DKTopBarGlassMakeEffect(material, resolved, interactive);
+
     void (^changes)(void) = ^{
-        glass.overrideUserInterfaceStyle = material.lightContent ? UIUserInterfaceStyleLight : UIUserInterfaceStyleDark;
-        glass.effect = DKTopBarGlassMakeEffect(material, resolved, interactive);
+        glass.overrideUserInterfaceStyle = style;
+        if (effect) glass.effect = effect;
+        // 圆角与伪液态装饰统一在这里落，原生走 capsuleConfiguration，低系统走 layer + 高光。
+        DKGlassApplyCorner(glass, 0.0, YES);
+        DKGlassDecorAttach(glass, material.clear, style, 0.0, YES);
     };
     if (installed) {
         [UIView animateWithDuration:kDKMaterialAnimation animations:changes];
@@ -71,7 +76,7 @@ UIVisualEffectView *DKTopBarGlassMakeView(UIView *touchSource) {
     DKGlassFlexView *glass = [[DKGlassFlexView alloc] initWithEffect:nil];
     glass.flexSourceView = touchSource;
     glass.userInteractionEnabled = NO;
-    glass.cornerConfiguration = [UICornerConfiguration capsuleConfiguration];
+    DKGlassApplyCorner(glass, 0.0, YES);
     return glass;
 }
 

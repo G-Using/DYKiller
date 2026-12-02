@@ -4,6 +4,7 @@
 #import "DKCommentGlass.h"
 #import "DKCommentPadBackdrop.h"
 #import "DKGlassFlexView.h"
+#import "DKGlassCompat.h"
 #import "DKGlassGuard.h"
 #import "DKKeys.h"
 #import "DKSettings.h"
@@ -110,11 +111,11 @@ static UIUserInterfaceStyle DKGlassStyleForView(UIView *view) {
 }
 
 static BOOL DKCommentGlassEnabled(void) {
-    return DKGlassOSAvailable() && DKPrefBool(DKKeyCommentGlass);
+    return DKGlassEnhancedAvailable() && DKPrefBool(DKKeyCommentGlass);
 }
 
 static BOOL DKCommentGlassUsesClearMaterial(void) {
-    return DKGlassOSAvailable() && DKPrefBool(DKKeyCommentGlassClear);
+    return DKGlassEnhancedAvailable() && DKPrefBool(DKKeyCommentGlassClear);
 }
 
 static UIUserInterfaceStyle DKGlassOverrideStyle(BOOL clear, UIUserInterfaceStyle style) {
@@ -125,13 +126,9 @@ static UIColor *DKCommentGlassTint(BOOL clear, UIUserInterfaceStyle style) {
     return clear ? DKGlassTintForStyle(style) : nil;
 }
 
-static UIGlassEffect *DKMakeCommentGlassEffect(BOOL clear, UIUserInterfaceStyle style)
-    API_AVAILABLE(ios(26.0)) {
-    UIGlassEffect *effect = [UIGlassEffect effectWithStyle:
-        clear ? UIGlassEffectStyleClear : UIGlassEffectStyleRegular];
-    effect.tintColor = DKCommentGlassTint(clear, style);
-    effect.interactive = YES;
-    return effect;
+// 原生走 UIGlassEffect，低系统走 UIBlurEffect + 自绘装饰（见 DKGlassCompat）。
+static id DKMakeCommentGlassEffect(BOOL clear, UIUserInterfaceStyle style) {
+    return DKGlassMakeMaterial(clear, style, YES, DKCommentGlassTint(clear, style));
 }
 
 static void DKRunGlassAnimation(UIViewController *controller, BOOL animated, void (^changes)(void)) {
@@ -160,15 +157,19 @@ static void DKRunGlassAnimation(UIViewController *controller, BOOL animated, voi
                      completion:nil];
 }
 
-static void DKInstallGlassEffect(UIVisualEffectView *glass, UIGlassEffect *effect, BOOL clear)
-    API_AVAILABLE(ios(26.0)) {
-    glass.effect = effect;
+static void DKInstallGlassEffect(UIVisualEffectView *glass, id effect, BOOL clear) {
+    if (effect) glass.effect = effect;
     objc_setAssociatedObject(glass, &kGlassClearModeKey, @(clear), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 // 仅当 Regular/Clear 档位、tint 或 interactive 变化时重建 effect；深浅外观通过 overrideUserInterfaceStyle 更新。
-static BOOL DKGlassNeedsAppearance(UIVisualEffectView *glass, BOOL clear, UIUserInterfaceStyle style)
-    API_AVAILABLE(ios(26.0)) {
+static BOOL DKGlassNeedsAppearance(UIVisualEffectView *glass, BOOL clear, UIUserInterfaceStyle style) {
+    // 伪液态下玻璃是 UIBlurEffect，没有 interactive / tint 可比，只看档位标记。
+    if (DKGlassLiquidFallback()) {
+        NSNumber *installedClear = objc_getAssociatedObject(glass, &kGlassClearModeKey);
+        return !installedClear || installedClear.boolValue != clear;
+    }
+
     UIGlassEffect *current = [glass.effect isKindOfClass:UIGlassEffect.class]
         ? (UIGlassEffect *)glass.effect : nil;
     if (!current) return glass.effect != nil;
@@ -179,7 +180,13 @@ static BOOL DKGlassNeedsAppearance(UIVisualEffectView *glass, BOOL clear, UIUser
     return !DKColorsEqual(current.tintColor, DKCommentGlassTint(clear, style));
 }
 
-static void DKApplyGlassStyle(UIUserInterfaceStyle style, BOOL animated) API_AVAILABLE(ios(26.0)) {
+// 装饰层跟随材质重建：清透档与深浅色变了都要重配高光配比。
+static void DKRefreshDecor(UIVisualEffectView *glass, BOOL clear, UIUserInterfaceStyle style) {
+    if (!glass || !DKGlassLiquidFallback()) return;
+    DKGlassDecorAttach(glass, clear, style, 0.0, NO);
+}
+
+static void DKApplyGlassStyle(UIUserInterfaceStyle style, BOOL animated) {
     if (style == UIUserInterfaceStyleUnspecified) return;
     gGlassStyle = style;
 
@@ -193,6 +200,8 @@ static void DKApplyGlassStyle(UIUserInterfaceStyle style, BOOL animated) API_AVA
             glass.overrideUserInterfaceStyle = override;
         }
         if (glass.effect && DKGlassNeedsAppearance(glass, clear, style)) [restyle addObject:glass];
+        // 伪液态的高光配比由深浅色决定，effect 不变也要重配一次。
+        DKRefreshDecor(glass, clear, style);
     }
     if (restyle.count == 0) return;
 
@@ -204,7 +213,7 @@ static void DKApplyGlassStyle(UIUserInterfaceStyle style, BOOL animated) API_AVA
 }
 
 // 挂在场景上监听深浅色：系统一切换就重配，否则只能等抖音下一次布局才更新。
-static void DKObserveGlassStyle(UIView *host) API_AVAILABLE(ios(26.0)) {
+static void DKObserveGlassStyle(UIView *host) {
     UIWindowScene *scene = host.window.windowScene;
     if (!scene || scene == gObservedScene) return;
     gObservedScene = scene;
@@ -312,7 +321,7 @@ static void DKClearCoverLayers(UIView *slot, NSUInteger maxDepth);
 @end
 
 // 以 nil effect 挂载，几何就位后再 materialize；禁止用 alpha 淡入：alpha < 1 会让玻璃失真甚至不显示。
-static UIVisualEffectView *DKMakeGlassShell(DKGlassShape shape) API_AVAILABLE(ios(26.0)) {
+static UIVisualEffectView *DKMakeGlassShell(DKGlassShape shape) {
     Class shellClass = DKGlassShapeIsBar(shape) ? DKCommentBarGlassView.class : DKGlassFlexView.class;
     DKGlassFlexView *glass = [[shellClass alloc] initWithEffect:nil];
     glass.userInteractionEnabled = NO;
@@ -321,35 +330,38 @@ static UIVisualEffectView *DKMakeGlassShell(DKGlassShape shape) API_AVAILABLE(io
     return glass;
 }
 
-// 圆角必须写在玻璃自身的 cornerConfiguration 上：宿主 masksToBounds 只会硬裁，玻璃得不到折射与高光。
-static void DKApplyGlassShape(UIVisualEffectView *glass, UIView *slot, DKGlassShape shape)
-    API_AVAILABLE(ios(26.0)) {
+// 圆角必须写在玻璃自身的圆角属性上：宿主 masksToBounds 只会硬裁，玻璃得不到折射与高光。
+// 原生走 UICornerConfiguration（支持上圆下方），伪液态走 layer + maskedCorners。
+static void DKApplyGlassShape(UIVisualEffectView *glass, UIView *slot, DKGlassShape shape) {
     // BarFlat 与 BarRounded 间切换必须显式写回 0 半径，不能留着上一次的圆角。
     if (shape == DKGlassShapeBarFlat) {
-        glass.cornerConfiguration =
-            [UICornerConfiguration configurationWithUniformRadius:[UICornerRadius fixedRadius:0.0]];
+        if (DKGlassLiquidFallback()) {
+            glass.layer.maskedCorners = kCALayerMaxXMaxYCorner | kCALayerMinXMaxYCorner;
+        }
+        DKGlassApplyCorner(glass, 0.0, NO);
         return;
     }
     // 输入框跟随槽位 cornerRadius 而非写死 capsule，避免多行/加图拉高后两端过圆切出兄弟文字与缩略图。
     if (shape == DKGlassShapeField) {
         CGFloat radius = slot.layer.cornerRadius;
-        glass.cornerConfiguration = radius > 0.0
-            ? [UICornerConfiguration configurationWithUniformRadius:[UICornerRadius fixedRadius:radius]]
-            : [UICornerConfiguration capsuleConfiguration];
+        if (DKGlassLiquidFallback()) {
+            glass.layer.maskedCorners = kCALayerMaxXMaxYCorner | kCALayerMinXMaxYCorner
+                | kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
+        }
+        DKGlassApplyCorner(glass, radius, radius <= 0.0);
         return;
     }
 
     CGFloat floor = slot.layer.cornerRadius;
     if (floor <= 0.0) floor = kDKTopRadiusFloor;
-    UICornerRadius *top = [UICornerRadius containerConcentricRadiusWithMinimum:floor];
-    glass.cornerConfiguration =
-        [UICornerConfiguration configurationWithUniformTopRadius:top
-                                                bottomLeftRadius:nil
-                                               bottomRightRadius:nil];
+    // 主面板上圆下方：面板贴底，下边缘不该有圆角与描边。
+    if (DKGlassLiquidFallback()) {
+        glass.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
+    }
+    DKGlassApplyCorner(glass, floor, NO);
 }
 
-static void DKMaterializeGlass(UIVisualEffectView *glass, UIViewController *controller)
-    API_AVAILABLE(ios(26.0)) {
+static void DKMaterializeGlass(UIVisualEffectView *glass, UIViewController *controller) {
     if (!glass || glass.effect || [objc_getAssociatedObject(glass, &kGlassMaterializingKey) boolValue]) return;
     objc_setAssociatedObject(glass, &kGlassMaterializingKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
@@ -364,6 +376,7 @@ static void DKMaterializeGlass(UIVisualEffectView *glass, UIViewController *cont
         BOOL clear = DKCommentGlassUsesClearMaterial();
         glass.overrideUserInterfaceStyle = DKGlassOverrideStyle(clear, style);
         DKInstallGlassEffect(glass, DKMakeCommentGlassEffect(clear, style), clear);
+        DKRefreshDecor(glass, clear, style);
         objc_setAssociatedObject(glass, &kGlassMaterializingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         // effect 写入晚于布局，materialize 后补算主面板让位高度，避免双层玻璃重叠。
         DKSyncPanelGlassHeight();
@@ -448,8 +461,7 @@ static void DKRestoreAllCovers(void) {
 // 槽位已有其他 UIVisualEffectView 时退让；该判定只在尚未接管时生效，接管之后层级由 DKEnsureBackmost 维持。
 // requireOpaque 为 YES 时只有本来就带不透明底色的槽位才接管（输入框胶囊必须原有底色）；
 // 主面板槽位按类名认定，原生底色透明也要挂。
-static UIView *DKAttachGlass(UIView *slot, DKGlassShape shape, BOOL requireOpaque)
-    API_AVAILABLE(ios(26.0)) {
+static UIView *DKAttachGlass(UIView *slot, DKGlassShape shape, BOOL requireOpaque) {
     UIView *glass = objc_getAssociatedObject(slot, &kSlotGlassKey);
     if (!glass && [slot.subviews.firstObject isKindOfClass:UIVisualEffectView.class]) return nil;
 
@@ -613,7 +625,7 @@ static void DKApplyEmoticonBars(void) {
 
 // 输入区玻璃挂在容器上统一覆盖底色槽、艾特与表情面板，容器内不透明底由满幅清扫清除。
 // 输入栏被 DKCommentBottomBar 置透明时跳过；输入框胶囊独立挂玻璃，不嵌套 UIGlassContainerEffect。
-static void DKSyncInputGlass(UIView *container) API_AVAILABLE(ios(26.0)) {
+static void DKSyncInputGlass(UIView *container) {
     if (!DKViewIsVisible(container)) return;
 
     UIView *panel = gLastPanelSlot;
@@ -642,13 +654,13 @@ static void DKSyncInputGlass(UIView *container) API_AVAILABLE(ios(26.0)) {
     DKEnsureBackmost(field, glass);
 }
 
-static void DKMaterializeSlotGlass(UIView *slot, UIViewController *controller) API_AVAILABLE(ios(26.0)) {
+static void DKMaterializeSlotGlass(UIView *slot, UIViewController *controller) {
     if (!slot) return;
     UIVisualEffectView *glass = objc_getAssociatedObject(slot, &kSlotGlassKey);
     if (glass) DKMaterializeGlass(glass, controller);
 }
 
-static void DKCommentGlassSync(UIViewController *controller) API_AVAILABLE(ios(26.0)) {
+static void DKCommentGlassSync(UIViewController *controller) {
     BOOL enabled = DKCommentGlassEnabled();
     if (!enabled && !gEverAttached) return;
 
@@ -709,7 +721,7 @@ static void DKCommentGlassSync(UIViewController *controller) API_AVAILABLE(ios(2
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
     DKCommentPadBackdropSync(self);
-    if (@available(iOS 26.0, *)) DKCommentGlassSync(self);
+    DKCommentGlassSync(self);
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -720,7 +732,7 @@ static void DKCommentGlassSync(UIViewController *controller) API_AVAILABLE(ios(2
 - (void)viewDidLayoutSubviews {
     %orig;
     DKCommentPadBackdropSync(self);
-    if (@available(iOS 26.0, *)) DKCommentGlassSync(self);
+    DKCommentGlassSync(self);
 }
 
 %end
@@ -743,7 +755,7 @@ static void DKCommentGlassSync(UIViewController *controller) API_AVAILABLE(ios(2
 
 // 键盘附件栏不在评论控制器视图树内，单独登记并在关闭还原时不重入同步。
 // 只在功能开启时处理：关闭还原会把底色写回，引导栏的写入钩子不能在此再触发同步。
-static void DKTrackEmoticonBar(UIView *bar) API_AVAILABLE(ios(26.0)) {
+static void DKTrackEmoticonBar(UIView *bar) {
     if (!DKCommentGlassEnabled()) return;
     [gEmoticonBars addObject:bar];
     DKApplyEmoticonBars();
@@ -757,7 +769,7 @@ static void DKTrackEmoticonBar(UIView *bar) API_AVAILABLE(ios(26.0)) {
 
 - (void)layoutSubviews {
     %orig;
-    if (@available(iOS 26.0, *)) DKTrackEmoticonBar(self);
+    DKTrackEmoticonBar(self);
 }
 
 %end
@@ -771,7 +783,7 @@ static void DKTrackEmoticonBar(UIView *bar) API_AVAILABLE(ios(26.0)) {
 
 - (void)setBackgroundColor:(UIColor *)color {
     %orig;
-    if (@available(iOS 26.0, *)) DKTrackEmoticonBar(self);
+    DKTrackEmoticonBar(self);
 }
 
 %end
@@ -842,7 +854,7 @@ static void DKTrackEmoticonBar(UIView *bar) API_AVAILABLE(ios(26.0)) {
                 UIUserInterfaceStyle current = gGlassStyle;
                 if (slot.window.windowScene) current = DKGlassStyleForView(slot);
                 else if (current == UIUserInterfaceStyleUnspecified && slot) current = DKGlassStyleForView(slot);
-                if (@available(iOS 26.0, *)) DKApplyGlassStyle(current, YES);
+                DKApplyGlassStyle(current, YES);
             };
             if ([NSThread isMainThread]) refresh();
             else dispatch_async(dispatch_get_main_queue(), refresh);
@@ -851,7 +863,7 @@ static void DKTrackEmoticonBar(UIView *bar) API_AVAILABLE(ios(26.0)) {
             @"评论面板与输入框的材质：关闭时保持抖音原生样式；模糊玻璃使用系统 Regular；清透玻璃显示更多背后视频细节。");
     });
 
-    if (DKGlassOSAvailable()) {
+    if (DKGlassEnhancedAvailable()) {
         %init(DKCommentGlassHooks);
 
         if (NSClassFromString(@"AWECommentMiniEmoticonPanelView")) {

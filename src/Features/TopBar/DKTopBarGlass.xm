@@ -25,7 +25,7 @@ static const CGFloat kDKTopBarGlassRefreshTipPadding = 16.0;
 static NSHashTable<AWEFeedTopBarContainer *> *gDKTopBarGlassContainers;
 
 BOOL DKTopBarGlassEnabled(void) {
-    return DKGlassOSAvailable() && DKPrefBool(DKKeyTopBarGlass);
+    return DKGlassEnhancedAvailable() && DKPrefBool(DKKeyTopBarGlass);
 }
 
 static CGFloat DKTopBarGlassScale(NSString *key) {
@@ -69,7 +69,7 @@ static void DKTopBarGlassRestoreSlot(AWEHPTopBarCTAItemView *item) {
 #pragma mark - 圆钮
 
 static void DKTopBarGlassPlaceCircle(AWEHPTopBarCTAItemView *item, CGFloat centerX, CGFloat diameter,
-                                     DKTopBarGlassMaterial material) API_AVAILABLE(ios(26.0)) {
+                                     DKTopBarGlassMaterial material) {
     UIVisualEffectView *circle = objc_getAssociatedObject(item, &kDKTopBarGlassCircleKey);
     if (!circle) {
         circle = DKTopBarGlassMakeView(item);
@@ -109,7 +109,7 @@ static AWEHPTopBarCTAItemView *DKTopBarGlassSideBarItem(AWEFeedTopBarContainer *
     return [item isKindOfClass:%c(AWEHPTopBarCTAItemView)] ? (AWEHPTopBarCTAItemView *)item : nil;
 }
 
-static DKTopChannelCapsule *DKTopBarGlassCapsule(UIView *control) API_AVAILABLE(ios(26.0)) {
+static DKTopChannelCapsule *DKTopBarGlassCapsule(UIView *control) {
     return objc_getAssociatedObject(control, &kDKTopBarGlassCapsuleKey);
 }
 
@@ -122,7 +122,7 @@ static DKTopBarGlassMetrics DKTopBarGlassCurrentMetrics(AWEFeedTopBarContainer *
     });
 }
 
-static void DKTopBarGlassTeardown(AWEFeedTopBarContainer *container) API_AVAILABLE(ios(26.0)) {
+static void DKTopBarGlassTeardown(AWEFeedTopBarContainer *container) {
     // 写回配置可能同步触发布局，先清状态，重入时直接返回。
     objc_setAssociatedObject(container, &kDKTopBarGlassStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     AWEFeedMultiTabSegmentedControl *control = container.segmentControlView;
@@ -136,7 +136,7 @@ static void DKTopBarGlassTeardown(AWEFeedTopBarContainer *container) API_AVAILAB
     DKTopBarGlassRestoreSlot(right);
 }
 
-static void DKTopBarGlassSync(AWEFeedTopBarContainer *container) API_AVAILABLE(ios(26.0)) {
+static void DKTopBarGlassSync(AWEFeedTopBarContainer *container) {
     if (!container) return;
     if (!DKTopBarGlassEnabled()) {
         if (objc_getAssociatedObject(container, &kDKTopBarGlassStateKey)) DKTopBarGlassTeardown(container);
@@ -193,7 +193,7 @@ static void DKTopBarGlassSync(AWEFeedTopBarContainer *container) API_AVAILABLE(i
     objc_setAssociatedObject(container, &kDKTopBarGlassStateKey, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-static void DKTopBarGlassSetRefreshTip(AWEFeedContainerViewController *controller, CGFloat progress) API_AVAILABLE(ios(26.0)) {
+static void DKTopBarGlassSetRefreshTip(AWEFeedContainerViewController *controller, CGFloat progress) {
     AWEFeedTopBarContainer *container = controller.topBarContainer;
     CGFloat tipWidth = controller.refreshLabelV2.intrinsicContentSize.width + kDKTopBarGlassRefreshTipPadding * 2.0;
     [DKTopBarGlassCapsule(container.segmentControlView) setRefreshTipProgress:progress
@@ -201,7 +201,7 @@ static void DKTopBarGlassSetRefreshTip(AWEFeedContainerViewController *controlle
 }
 
 void DKTopBarGlassRefresh(void) {
-    if (@available(iOS 26.0, *)) {
+    {
         for (AWEFeedTopBarContainer *container in gDKTopBarGlassContainers.allObjects) {
             DKTopBarGlassSync(container);
             [container setNeedsLayout];
@@ -212,7 +212,7 @@ void DKTopBarGlassRefresh(void) {
 #pragma mark - 评论区搜索图标副本
 
 void DKTopBarGlassApplySearchCopy(UIView *copy, BOOL visible) {
-    if (@available(iOS 26.0, *)) {
+    {
         UIVisualEffectView *circle = objc_getAssociatedObject(copy, &kDKTopBarGlassCopyKey);
         CGFloat diameter = DKTopBarGlassComputeMetrics((DKTopBarGlassInput){
             .heightScale = DKTopBarGlassScale(DKKeyTopBarGlassHeight) }).height;
@@ -246,7 +246,7 @@ NSString *DKTopBarGlassStatus(void) {
         DKPrefBool(DKKeyTopBarGlass), DKPrefBool(DKKeyTopBarGlassClear),
         (long)DKAdjustValue(DKKeyTopBarGlassHeight), (long)DKAdjustValue(DKKeyTopBarGlassLength),
         DKGlassOSAvailable()];
-    if (@available(iOS 26.0, *)) {
+    {
         for (AWEFeedTopBarContainer *container in gDKTopBarGlassContainers.allObjects) {
             AWEFeedMultiTabSegmentedControl *control = container.segmentControlView;
             UIScrollView *scrollView = control.multiTabSegmentedControlScollWrapperView;
@@ -271,13 +271,13 @@ NSString *DKTopBarGlassStatus(void) {
 
 - (void)layoutSubviews {
     %orig;
-    if (@available(iOS 26.0, *)) DKTopBarGlassSync(self);
+    DKTopBarGlassSync(self);
 }
 
 - (void)didMoveToWindow {
     %orig;
     if (!self.window) return;
-    if (@available(iOS 26.0, *)) DKTopBarGlassSync(self);
+    DKTopBarGlassSync(self);
 }
 
 %end
@@ -287,7 +287,7 @@ NSString *DKTopBarGlassStatus(void) {
 // 频道增减或改名后内容宽度变化，按新内容重排整组。
 - (void)layoutSubviews {
     %orig;
-    if (@available(iOS 26.0, *)) {
+    {
         if (!DKTopBarGlassCapsule(self)) return;
         UIView *container = self.superview.superview;
         if ([container isKindOfClass:%c(AWEFeedTopBarContainer)]) DKTopBarGlassSync((AWEFeedTopBarContainer *)container);
@@ -296,22 +296,22 @@ NSString *DKTopBarGlassStatus(void) {
 
 - (void)layoutSelectedLineViewWithIndex:(long long)index {
     %orig;
-    if (@available(iOS 26.0, *)) [DKTopBarGlassCapsule(self) selectionDidChange];
+    [DKTopBarGlassCapsule(self) selectionDidChange];
 }
 
 - (void)updateSelectedLineWhenSlidingDidScroll:(id)scrollView isFigureDragging:(BOOL)dragging {
     %orig;
-    if (@available(iOS 26.0, *)) [DKTopBarGlassCapsule(self) selectionLineDidMove];
+    [DKTopBarGlassCapsule(self) selectionLineDidMove];
 }
 
 - (void)scrollViewDidScroll:(id)scrollView {
     %orig;
-    if (@available(iOS 26.0, *)) [DKTopBarGlassCapsule(self) channelsDidScroll];
+    [DKTopBarGlassCapsule(self) channelsDidScroll];
 }
 
 - (void)scrollViewWillBeginDragging:(id)scrollView {
     %orig;
-    if (@available(iOS 26.0, *)) [DKTopBarGlassCapsule(self) channelsWillBeginDragging];
+    [DKTopBarGlassCapsule(self) channelsWillBeginDragging];
 }
 
 // 原生每帧都写，只在明暗变化时重配材质。
@@ -319,7 +319,7 @@ NSString *DKTopBarGlassStatus(void) {
     BOOL changed = self.isLightTheme != isLightTheme;
     %orig;
     if (!changed) return;
-    if (@available(iOS 26.0, *)) {
+    {
         if (!DKTopBarGlassCapsule(self)) return;
         UIView *container = self.superview.superview;
         if ([container isKindOfClass:%c(AWEFeedTopBarContainer)]) DKTopBarGlassSync((AWEFeedTopBarContainer *)container);
@@ -342,14 +342,14 @@ NSString *DKTopBarGlassStatus(void) {
 %hook AWEFeedContainerViewController
 
 - (void)topBarContainerLongPress:(id)gesture {
-    if (@available(iOS 26.0, *)) {
+    {
         if (DKTopChannelCapsule.dragging) return;
     }
     %orig;
 }
 
 - (void)hideFeedTopBarWithTransform:(CGAffineTransform)transform alpha:(double)alpha {
-    if (@available(iOS 26.0, *)) {
+    {
         if (self.isRefreshDragging && DKTopBarGlassCapsule(self.topBarContainer.segmentControlView)) {
             %orig(CGAffineTransformIdentity, 1.0);
             DKTopBarGlassSetRefreshTip(self, 1.0 - alpha);
@@ -362,14 +362,14 @@ NSString *DKTopBarGlassStatus(void) {
 // 下拉距离为负（上滑回去）时原生直接写回频道条，不经过 hideFeedTopBar。
 - (void)dragWithProgress:(double)progress {
     %orig;
-    if (@available(iOS 26.0, *)) {
+    {
         if (progress < 0.0) DKTopBarGlassSetRefreshTip(self, 0.0);
     }
 }
 
 - (void)showFeedTopBar {
     %orig;
-    if (@available(iOS 26.0, *)) DKTopBarGlassSetRefreshTip(self, 0.0);
+    DKTopBarGlassSetRefreshTip(self, 0.0);
 }
 
 %end
@@ -377,7 +377,7 @@ NSString *DKTopBarGlassStatus(void) {
 %end
 
 %ctor {
-    if (DKGlassOSAvailable()) {
+    if (DKGlassEnhancedAvailable()) {
         %init(DKTopBarGlassHooks);
     }
 }
